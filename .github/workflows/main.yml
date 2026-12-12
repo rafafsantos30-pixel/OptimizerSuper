@@ -1,0 +1,63 @@
+
+name: Build REDLINE for Windows
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Baixar arquivos
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Encontrar e extrair REDLINE
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem -Path $env:GITHUB_WORKSPACE -Recurse -File -Filter '*.zip' |
+            Where-Object { $_.FullName -notmatch '[\\/](\.git|build-src)[\\/]' })
+
+          $zip = $files |
+            Where-Object { $_.Name -match '(?i)(optimax|optimize).*game.*center|game.*center' } |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+
+          if (-not $zip -and $files.Count -eq 1) {
+            $zip = $files[0]
+          }
+
+          if (-not $zip) {
+            Write-Host "Arquivos ZIP encontrados:"
+            $files | ForEach-Object { Write-Host $_.FullName }
+            throw "ZIP do REDLINE não encontrado."
+          }
+
+          Write-Host "Projeto encontrado: $($zip.FullName)"
+
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath "$env:GITHUB_WORKSPACE\build-src" -Force
+
+          if (!(Test-Path "$env:GITHUB_WORKSPACE\build-src\optimax-desktop\package.json")) {
+            throw "Estrutura interna do projeto inválida."
+          }
+
+      - name: Instalar dependências
+        working-directory: build-src/optimax-desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Compilar REDLINE
+        working-directory: build-src/optimax-desktop
+        run: npm run dist:win
+
+      - name: Disponibilizar executável
+        uses: actions/upload-artifact@v4
+        with:
+          name: REDLINE-PERFORMANCE
+          path: build-src/optimax-desktop/release/*.exe
+          if-no-files-found: error
+          retention-days: 14
